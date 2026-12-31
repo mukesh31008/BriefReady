@@ -1,0 +1,33 @@
+import { spawn } from 'node:child_process';
+
+const isWin = process.platform === 'win32';
+const npmCmd = isWin ? 'npm.cmd' : 'npm';
+
+const server = spawn(process.execPath, ['--watch', 'server/index.js'], {
+  stdio: 'inherit',
+  env: { ...process.env, PORT: process.env.PORT || '3001' },
+});
+
+const client = spawn(npmCmd, ['run', 'dev:client'], {
+  stdio: 'inherit',
+  shell: isWin,
+});
+
+function shutdown() {
+  if (!server.killed) server.kill();
+  if (!client.killed) client.kill();
+  process.exit(0);
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+server.on('exit', (code) => {
+  if (code && code !== 0) {
+    console.error(`Backend server exited with code ${code}`);
+  }
+});
+client.on('exit', (code) => {
+  if (code && code !== 0) {
+    console.error(`Vite dev server exited with code ${code}`);
+  }
+});

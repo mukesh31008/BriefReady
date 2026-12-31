@@ -1,0 +1,97 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f8f9fb;
+    color: #0f172a;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.025em;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+  }
+
+  .bg-grid-subtle {
+    background-image:
+      linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+}
+
+/* Evidence highlight tokens inside original request viewer */
+.quote-mark-active {
+  background-color: #e0e7ff !important;
+  color: #1e1b4b !important;
+  border-bottom: 2px solid #4338ca !important;
+  border-radius: 3px;
+  animation: pulseHighlight 0.9s ease-in-out 1;
+}
+
+.quote-mark-confirmed {
+  background-color: #d1fae5;
+  color: #064e3b;
+  border-bottom: 2px solid #059669;
+  border-radius: 3px;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.quote-mark-confirmed:hover {
+  background-color: #a7f3d0;
+}
+
+.quote-mark-unclear {
+  background-color: #fef3c7;
+  color: #78350f;
+  border-bottom: 2px solid #d97706;
+  border-radius: 3px;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.quote-mark-unclear:hover {
+  background-color: #fde68a;
+}
+
+.quote-mark-vague {
+  background-color: #ffedd5;
+  color: #7c2d12;
+  border-bottom: 1.5px dashed #ea580c;
+  border-radius: 3px;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.quote-mark-vague:hover {
+  background-color: #fed7aa;
+}

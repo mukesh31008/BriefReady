@@ -2,52 +2,49 @@
 
 > **Turn Unclear Requests Into Clear Project Briefs.**
 
-BriefReady is a modern, full-stack web application designed for freelancers, developers, designers, and small teams. It analyses raw client project requests (emails, chats, discovery notes) and converts them into **structured, evidence-based, editable project briefs** — without making silent assumptions.
+**Live Demo:** [https://brief-ready-pi-six.vercel.app/](https://brief-ready-pi-six.vercel.app/)  
+**Repository:** [https://github.com/mukesh31008/BriefReady](https://github.com/mukesh31008/BriefReady)
 
-**Core principle:** *Never present assumptions as confirmed requirements. Clearly distinguish between **Confirmed** information, **Unclear** statements, and **Missing** information.*
+BriefReady is a full-stack web application designed for freelancers, developers, designers, and small teams. It analyses raw client project requests (emails, chats, discovery notes) and converts them into **structured, evidence-verified, editable project briefs** — without making silent assumptions.
+
+**Core principle:** *Never present assumptions as confirmed requirements. Clearly distinguish between **Confirmed** facts, **Unclear** statements, **Missing** decisions, **Scope Conflicts**, and unverified **Needs Review** items.*
 
 ---
 
-## Problem Statement
+## Three Major Technical Improvements (v2.0)
 
-Clients frequently send incomplete or ambiguous project requests such as:
+### 1. EvidenceGuard & Backend-Validated Brief Generation (`server/evidenceGuard.js`)
+- Verifies **every** `confirmed`, `unclear`, `vague_phrases`, and `conflicts` quotation verbatim against the original client request (exact match or case-recovered verbatim span).
+- **Never accepts unsupported or hallucinated quotations** — any item with a missing or fabricated quote is automatically moved to **`Needs Review`**.
+- **Synthesizes the 11-section project brief on the backend exclusively from validated confirmed facts.** Raw LLM brief text is intentionally ignored so an AI model cannot sneak in unconfirmed deadlines, budgets, features, or responsibilities.
 
-> *"Build a modern website for a restaurant quickly. Include online booking and a menu page. I will provide the logo."*
+### 2. Deliverable Validation & Precision Scope Conflict Detection (`server/conflictDetector.js`)
+- **Deliverable Validation:** The Deliverables Checklist is generated **exclusively** from validated `confirmed` requirements categorised as `Deliverable`. Features and unsupported AI-proposed checklist items are kept out of the checklist (unverified proposals move to `Needs Review`; pending decisions stay isolated in **Pending Confirmation**).
+- **Scope Conflict Detection:** Detects contradictory requirements (e.g., *static/no-backend* vs. dynamic features, *no login* vs. user profiles, tight budget vs. complex scope, urgent turnaround vs. multi-feature build, overlapping content ownership, conflicting budget figures, competing deadlines, platform contradictions). Every conflict displays **both conflicting verbatim quotes**, explains *why* they conflict, and generates a **High-priority clarification question** — while avoiding false positives on ordinary compatible requests.
 
-Without a structured review process, teams guess what *"modern"* means, miss unstated budget or hosting ownership, underestimate page counts, or miss conflicting constraints — leading to scope creep, missed deadlines, and costly rework.
-
-BriefReady solves this by extracting only explicitly stated facts (backed by exact verbatim quotes), surfacing ambiguity and conflicts, flagging missing decisions, and generating an editable, assumption-free project brief alongside prioritised client clarification questions.
+### 3. Transparent Brief Readiness Score (`shared/readiness.js`)
+- A deterministic, explainable **0–100 documentation-completeness indicator** shared identically between backend and frontend:
+  ```text
+  Confirmed Scope Coverage (0–35)
+  + Missing Decisions Resolved (0–35)
+  + Open Clarification Questions Answered (0–30)
+  − Conflict / Needs Review Penalties (capped at −15)
+  ```
+- Displays the full itemized breakdown in the UI and **updates live** as you mark clarification questions as answered.
+- Clearly labeled as a **documentation-completeness indicator — NOT a prediction of project success**.
 
 ---
 
 ## Features & Functionalities
 
-- **Landing Page**: Minimal navy/indigo SaaS homepage with an illustrative dashboard preview, three-step workflow, benefits, feature highlights, and privacy modal.
-- **Project Input Dashboard**: Large request editor with live word/character counter, clear action, validation (empty, short, and long inputs), loading states, and optional one-click test request chips.
-- **Evidence-Based Requirement Classification**: Side-by-side split view showing the original request on the left and structured analysis on the right:
-  - **Confirmed** (green) — requirement, exact verbatim quote, and category (*Deliverable*, *Feature*, *Responsibility*, *Constraint*, or *Deadline*).
-  - **Unclear** (amber) — statement, exact quote, and why clarification is required.
-  - **Missing** (red/orange) — critical details explicitly absent from the request.
-  - Clicking any card highlights its supporting quotation inside the original text.
-- **Smart Ambiguity & Conflict Detection**: Flags vague language (`modern`, `simple`, `user-friendly`, `professional`, `attractive`, `fast`, `quickly`, `ASAP`, `easy to use`, `fully functional`, `high quality`, etc.), underspecified feature scope (e.g., online booking, payments, auth, dashboards), and contradictory constraints.
-- **Editable 11-Section Project Brief Generator**:
-  1. Project Overview
-  2. Project Objectives
-  3. Confirmed Deliverables
-  4. Confirmed Features
-  5. Design Requirements
-  6. Technical Requirements
-  7. Client Responsibilities
-  8. Developer Responsibilities
-  9. Timeline and Deadlines
-  10. Acceptance Criteria
-  11. Items To Be Confirmed
-  - Unspecified fields strictly remain `"To be confirmed"`. Full-brief and per-section editing save automatically to browser `localStorage`.
-- **Interactive Deliverables Checklist**: Check/uncheck, add, inline-edit, and delete confirmed deliverables, kept strictly separate from **Pending Confirmation** items (with a user-controlled *Mark Confirmed* promotion button).
-- **Prioritised Client Clarification Questions**: Grouped into **High / Medium / Low Priority** based on impact to scope, cost, timeline, and delivery. Includes *Copy Individual*, *Copy All*, *Regenerate Questions*, and *Mark Answered*.
-- **Copy & PDF Export**: One-click copy for Original Request, Project Brief, Deliverables Checklist, Clarification Questions, and Complete Analysis, plus branded multi-page PDF export using `jsPDF`.
-- **Workspace Dashboard & History**: Tracks total analyses, confirmed requirements, unresolved items, and most recent analysis via browser `localStorage` — no account or login required.
-- **Transparent AI & Responsible Fallback**: Uses a server-side LLM (`GEMINI_API_KEY` or `OPENAI_API_KEY`) with strict JSON validation and verbatim quote verification when configured. When no API key is set, BriefReady transparently runs its deterministic rule-based analyser and clearly labels every result as **`Rule-Based Analyser`**.
+- **Landing Page:** Responsive SaaS homepage with illustrative preview, 3-step workflow, principles, highlights, and privacy modal.
+- **Project Input Dashboard:** Request editor with live word/character counter, Clear button, strict validation (empty, short, oversized), and optional one-click test request chips.
+- **Side-by-Side Analysis View:** Original request on the left with interactive highlighting; **Confirmed**, **Unclear**, **Missing**, **Ambiguity**, **Scope Conflicts**, and **Needs Review (EvidenceGuard)** cards on the right.
+- **Editable 11-Section Project Brief:** Every unspecified section defaults to `"To be confirmed"`. Full-brief and per-section editing save automatically to browser `localStorage`.
+- **Interactive Deliverables Checklist:** Check/uncheck, add, inline-edit, delete, and promote confirmed deliverables separately from **Pending Confirmation** items.
+- **Prioritised Client Clarification Questions:** High / Medium / Low priority, live Readiness Score tracker, *Copy Individual*, *Copy All*, *Regenerate Questions*, and *Mark Answered*.
+- **Copy & PDF Export:** Copy Original Request, Project Brief, Deliverables Checklist, Clarification Questions, Complete Analysis, or download a branded multi-page PDF (`jsPDF`) including Readiness Score, Conflicts, and Needs Review items.
+- **Hardened API Security:** Strict CORS allowlist, sliding-window per-IP rate limiting (`429` + `Retry-After`), strict JSON & body validation, `AbortController` AI timeouts, security headers, secret redaction, consistent `{ ok, data/error, meta }` schema (`schema_version: "2.0"`), and automatic fallback to the transparent Rule-Based Analyser.
 
 ---
 
@@ -58,11 +55,13 @@ BriefReady solves this by extracting only explicitly stated facts (backed by exa
 | Frontend | React 18, Vite 6 |
 | Styling | Tailwind CSS 3, Plus Jakarta Sans, Inter, JetBrains Mono |
 | Icons | Lucide React |
-| Backend | Node.js, Express 4 |
-| AI Integration (optional) | Google Gemini API or OpenAI API (server-side only) |
-| Fallback Engine | Custom deterministic rule-based NLP analyser (`server/analyser.js`) |
+| Backend | Node.js, Express 4 (also exported as Vercel serverless function) |
+| AI Integration (optional) | Google Gemini API (`gemini-2.5-flash`) or OpenAI API (`gpt-4o-mini`) — server-side only |
+| Fallback Engine | Deterministic rule-based NLP analyser (`server/analyser.js`) |
+| Shared Logic | Isomorphic Readiness Score calculator (`shared/readiness.js`) |
 | Persistence (MVP) | Browser `localStorage` |
 | PDF Generation | `jsPDF` |
+| Testing | Node.js built-in test runner (`node --test`) |
 
 ---
 
@@ -70,55 +69,59 @@ BriefReady solves this by extracting only explicitly stated facts (backed by exa
 
 ```text
 BriefReady/
-├── index.html                  # App entry & Google Fonts
-├── package.json                # Scripts & dependencies
-├── vite.config.js              # Vite config + /api proxy to Express
-├── tailwind.config.js          # Theme tokens (navy/indigo palette, typography)
-├── postcss.config.js           # PostCSS plugins
-├── .env.example                # Placeholder environment variables (no secrets)
-├── .gitignore                  # Excludes node_modules, dist, .env, logs
-├── scripts/
-│   └── dev.js                  # Starts backend + Vite dev server together
 ├── api/
-│   └── index.js                # Vercel serverless Express entry point
-├── vercel.json                 # Vercel build & SPA/API rewrite config
+│   └── index.js                 # Vercel serverless entry wrapping createApp()
+├── scripts/
+│   └── dev.js                   # Starts Express backend + Vite dev server
+├── shared/
+│   └── readiness.js             # Isomorphic Brief Readiness Score (backend + UI)
 ├── server/
-│   ├── app.js                  # Shared Express app factory (/api routes)
-│   ├── index.js                # Local Express server & static dist host
-│   ├── aiProvider.js           # Optional Gemini/OpenAI integration + quote verifier
-│   └── analyser.js             # Transparent rule-based fallback analyser
-└── src/
-    ├── main.jsx                # React bootstrap
-    ├── index.css               # Tailwind directives & quote highlight styles
-    ├── App.jsx                 # Routing, state, persistence, API orchestration
-    ├── components/
-    │   ├── LandingPage.jsx     # SaaS homepage & illustrative preview
-    │   ├── Sidebar.jsx         # Responsive navigation drawer
-    │   ├── DashboardView.jsx   # KPIs & saved review history
-    │   ├── InputWorkspace.jsx  # Request input editor & validation
-    │   ├── AnalysisView.jsx    # Split view, evidence links, ambiguity & conflicts
-    │   ├── BriefEditorView.jsx # Editable 11-section assumption-free brief
-    │   ├── DeliverablesView.jsx# Checklist + Pending Confirmation section
-    │   ├── QuestionsView.jsx   # Prioritised questions & regeneration
-    │   ├── AboutView.jsx       # Engine transparency, Responsible AI & data reset
-    │   ├── PrivacyModal.jsx    # Privacy & Responsible AI modal
-    │   ├── Badge.jsx           # Semantic status, priority & engine badges
-    │   ├── Logo.jsx            # Brand mark
-    │   └── Toast.jsx           # Copy/save/export notifications
-    └── utils/
-        ├── storage.js          # localStorage helpers
-        ├── formatters.js       # Brief/checklist/question copy formatters
-        ├── pdfExport.js        # Branded multi-page jsPDF generator
-        └── sampleRequests.js   # Optional user-triggered example requests
+│   ├── app.js                   # Express app factory (CORS, rate limit, validation, schema)
+│   ├── index.js                 # Local HTTP server & static dist hosting
+│   ├── aiProvider.js            # Gemini/OpenAI client, timeout, redaction & EvidenceGuard hook
+│   ├── analyser.js              # Transparent deterministic rule-based analyser
+│   ├── conflictDetector.js      # Precision two-quote scope conflict detector
+│   └── evidenceGuard.js         # Verbatim quote verification, Deliverable guard & brief builder
+├── src/
+│   ├── main.jsx                 # React bootstrap
+│   ├── index.css                # Tailwind directives & quote highlight styles
+│   ├── App.jsx                  # State, v2 API envelope handling, persistence, routing
+│   ├── components/
+│   │   ├── ReadinessCard.jsx    # Live expandable Brief Readiness Score card
+│   │   ├── LandingPage.jsx      # SaaS homepage & illustrative preview
+│   │   ├── Sidebar.jsx          # Responsive navigation drawer
+│   │   ├── DashboardView.jsx    # KPIs, readiness badges & saved review history
+│   │   ├── InputWorkspace.jsx   # Request editor & validation
+│   │   ├── AnalysisView.jsx     # Split view, EvidenceGuard Needs Review & conflicts
+│   │   ├── BriefEditorView.jsx  # Editable 11-section assumption-free brief
+│   │   ├── DeliverablesView.jsx # Validated Deliverable-only checklist + Pending panel
+│   │   ├── QuestionsView.jsx    # Prioritised questions + live Readiness bar
+│   │   ├── AboutView.jsx        # Engine transparency, Responsible AI & data reset
+│   │   ├── PrivacyModal.jsx     # Privacy & Responsible AI notice modal
+│   │   ├── Badge.jsx            # Status, priority & engine badges
+│   │   ├── Logo.jsx             # Brand mark
+│   │   └── Toast.jsx            # Action feedback notifications
+│   └── utils/
+│       ├── storage.js           # localStorage persistence helpers
+│       ├── formatters.js        # Text formatters for copy actions
+│       ├── pdfExport.js         # Branded multi-page jsPDF generator
+│       └── sampleRequests.js    # Optional user-triggered sample requests
+├── tests/
+│   ├── evidenceGuard.test.js    # Verbatim verification, hallucinations, deliverables, brief
+│   ├── analyser.test.js         # Vague terms, missing info, conflicts, timeouts, readiness
+│   └── api.test.js              # Consistent schema, CORS, rate limits, fallback safety
+├── vercel.json                  # Vercel Vite build & API/SPA rewrites
+├── .env.example                 # Placeholder env vars (never commit .env)
+└── package.json
 ```
 
 ---
 
-## Installation Instructions
+## Installation & Local Setup
 
 ### Prerequisites
-- **Node.js** v18 or higher (tested on Node v26)
-- **npm** v9 or higher
+- **Node.js** v18+ (tested on Node v26)
+- **npm** v9+
 
 ### Clone & Install
 ```bash
@@ -127,104 +130,128 @@ cd BriefReady
 npm install
 ```
 
----
-
-## Running Locally
-
-### Development Mode (Frontend + Backend)
+### Run Locally
 ```bash
+# Development (Frontend http://localhost:5173 + Backend http://localhost:3001)
 npm run dev
-```
-- Frontend: `http://localhost:5173` (proxies `/api` to backend)
-- Backend API: `http://localhost:3001`
 
-### Production Build (Single Server)
-```bash
+# Or Production Build (Single server on http://localhost:3001)
 npm run build
 npm start
 ```
-Then open `http://localhost:3001`.
 
 ---
 
-## Environment Variable Setup
+## Environment Variable Configuration
 
-No API key is required to run BriefReady — out of the box it transparently uses its deterministic **Rule-Based Analyser**.
-
-To enable live AI analysis, copy `.env.example` to `.env` and set **one** provider key:
-
-```bash
-cp .env.example .env
-```
+Copy `.env.example` to `.env` (`.env` is gitignored and never committed):
 
 ```env
-# Option 1: Google Gemini
+# Optional: enable live LLM analysis (leave blank for Rule-Based Analyser)
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-2.5-flash
 
-# Option 2: OpenAI
 OPENAI_API_KEY=your_openai_api_key_here
 OPENAI_MODEL=gpt-4o-mini
 
-# Server port
+# Optional server & API security settings
 PORT=3001
+ALLOWED_ORIGINS=http://localhost:5173,https://brief-ready-pi-six.vercel.app
+RATE_LIMIT_MAX=20
+RATE_LIMIT_WINDOW_MS=60000
+AI_TIMEOUT_MS=15000
 ```
 
-> **Security:** `.env` is ignored by `.gitignore`. API keys are read strictly inside the Node.js Express server (`server/aiProvider.js`) and are **never** exposed in frontend code.
+> API keys are read strictly inside `server/aiProvider.js` and are **never** exposed in frontend code or error responses.
+
+---
+
+## Automated Testing
+
+Run the full automated suite (zero external network calls required):
+
+```bash
+npm test
+```
+
+Covers:
+1. Exact verbatim quote verification & case-insensitive span recovery
+2. Hallucinated quotation rejection into `Needs Review`
+3. Deliverable consistency (`Deliverable`-only checklist generation)
+4. Assumption-free backend brief generation (ignoring injected fake AI brief prose)
+5. Missing information detection (sparse vs. complete briefs)
+6. Vague language detection (all 11 core expressions + verbatim quotes)
+7. Contradictory requirement detection with **both** quotes + zero false positives on compatible briefs
+8. Malformed / incorrect AI responses & non-object JSON arrays
+9. AI provider failure, `AbortController` timeout, and secret redaction
+10. Brief Readiness Score calculation, disclaimer, and live updates when questions are answered
+11. API security: consistent `{ ok, data/error, meta }` schema, empty/short/oversized/malformed JSON validation, CORS allowlist (`403`), rate limiting (`429`), security headers, and safe AI fallback
 
 ---
 
 ## Deploying on Vercel
 
-BriefReady ships with `vercel.json` and `api/index.js` (wrapping the same Express app used locally):
-
-1. Go to [vercel.com/new](https://vercel.com/new) and import `mukesh31008/BriefReady`.
-2. Vercel auto-detects Vite (`npm run build` → `dist/`) and `/api/index.js`.
-3. *(Optional)* Under **Settings → Environment Variables**, add:
-   - `GEMINI_API_KEY` = your Google AI Studio key
-   - `GEMINI_MODEL` = `gemini-2.5-flash`
-4. Click **Deploy**. Every push to `main` redeploys automatically.
+1. Import `mukesh31008/BriefReady` at [vercel.com/new](https://vercel.com/new) (or run `npx vercel --prod`).
+2. `vercel.json` configures Vite (`npm run build` → `dist/`) and routes `/api/*` to `api/index.js`.
+3. *(Optional)* Add `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-2.5-flash` under **Settings → Environment Variables**.
 
 ---
 
-## API Endpoints
+## API Response Schema (`schema_version: "2.0"`)
+
+Every API endpoint returns a consistent JSON envelope:
+
+**Success:**
+```json
+{
+  "ok": true,
+  "data": { ... },
+  "meta": { "schema_version": "2.0", "timestamp": "...", "engine": "AI (gemini-2.5-flash)" }
+}
+```
+
+**Error:**
+```json
+{
+  "ok": false,
+  "error": { "code": "EMPTY_INPUT", "message": "Please paste a project request..." },
+  "meta": { "schema_version": "2.0", "timestamp": "..." }
+}
+```
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/health` | Returns server status and active analysis engine metadata (never leaks keys) |
-| `POST` | `/api/analyse` | Analyses a raw project request and returns structured JSON |
-| `POST` | `/api/questions/regenerate` | Generates refreshed, prioritised clarification questions |
+| `GET` | `/api/health` | Service status & active analysis engine metadata |
+| `POST` | `/api/analyse` | Analyses raw request with EvidenceGuard, conflict detection, and readiness score |
+| `POST` | `/api/questions/regenerate` | Refreshes prioritised questions and recalculates readiness |
 
 ---
 
-## Screenshots
+## Responsible AI Disclosure
 
-Screenshots can be added to a `docs/screenshots/` folder after running the app locally and inspecting:
-1. Landing page & illustrative dashboard preview
-2. Split-view analysis with interactive evidence highlighting
-3. Editable 11-section project brief
-4. Deliverables checklist & Pending Confirmation panel
-5. Prioritised client clarification questions & exported PDF
-
----
-
-## Future Improvements
-
-- Optional cloud sync and team workspaces with role-based sharing links.
-- Direct email / Slack / Notion brief import and webhook integrations.
-- Client-side shareable portal where clients can answer clarification questions directly and update the brief status.
-- Multi-language request analysis and brief generation.
-- Customisable brief templates by discipline (Web Development, Mobile App, Branding, UI/UX, Marketing).
-- Automated regression test suite covering LLM prompt schemas and UI end-to-end flows.
+- BriefReady **never** presents unverified claims or assumptions as confirmed requirements.
+- All automated findings (whether AI-assisted or rule-based) must be reviewed by a human before sending to a client.
+- When no AI API key is configured — or if an AI provider errors/times out — BriefReady transparently falls back to its deterministic **Rule-Based Analyser** and labels the output clearly.
+- Do not paste passwords, payment credentials, or confidential secrets into client requests.
+- MVP persistence uses browser `localStorage` only; no account or external database is required.
 
 ---
 
-## Responsible AI & Privacy
+## Known Limitations
 
-- Automated findings should always be reviewed before sending to a client.
-- Evidence quotations are verified verbatim against the original input.
-- Never paste passwords, tokens, or sensitive credentials into project requests.
-- In the MVP, all saved analyses stay strictly in your browser's `localStorage`.
+- **Serverless rate limiting:** In-memory rate limits reset on cold starts and apply per warm instance on serverless platforms (for multi-region production traffic, plug in Redis / Upstash).
+- **Rule-based nuance:** The deterministic fallback excels at explicit patterns, common vague language, and high-confidence contradictions, but cannot match an LLM on nuanced implicit phrasing or non-English requests.
+- **No multi-user sync:** Saved briefs are stored per browser via `localStorage` without cloud accounts or collaborative editing.
+- **English-first:** Current extraction rules and question templates are written for English project requests.
+
+---
+
+## Development Integrity Disclosure
+
+This project was developed for hackathon submission with transparent disclosure of AI tooling:
+- Code scaffolding, technical upgrades (EvidenceGuard, scope conflict detector, readiness score, API hardening, automated tests), and documentation were built with the assistance of AI coding tools (**Google Antigravity / Gemini**), reviewed, tested, and deployed by the repository owner.
+- Runtime AI analysis (when enabled via `GEMINI_API_KEY` or `OPENAI_API_KEY`) is optional, clearly badged in the UI, and strictly guarded by server-side verbatim quote verification.
+- Git commit history has been preserved intact without rewriting or deleting earlier commits.
 
 ---
 

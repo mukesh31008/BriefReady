@@ -1,3 +1,7 @@
+import { detectScopeConflicts } from './conflictDetector.js';
+import { applyEvidenceGuard } from './evidenceGuard.js';
+import { computeReadinessScore } from '../shared/readiness.js';
+
 /**
  * BriefReady — Deterministic, Evidence-Based Rule Analyser
  * ---------------------------------------------------------
@@ -501,121 +505,6 @@ function verifyQuoteInText(text, quote) {
   return '';
 }
 
-function buildGeneratedBrief({ projectTitle, confirmed, unclear, missing, conflicts, text }) {
-  const deliverables = confirmed.filter((c) => c.category === 'Deliverable');
-  const features = confirmed.filter((c) => c.category === 'Feature');
-  const clientResps = confirmed.filter(
-    (c) => c.category === 'Responsibility' && c.owner !== 'Developer'
-  );
-  const devResps = confirmed.filter(
-    (c) => c.category === 'Responsibility' && c.owner === 'Developer'
-  );
-  const constraints = confirmed.filter((c) => c.category === 'Constraint');
-  const deadlines = confirmed.filter((c) => c.category === 'Deadline');
-
-  const designItems = constraints.filter((c) => c.subtype === 'Design' || c.subtype === 'Audience');
-  const techItems = constraints.filter((c) => c.subtype === 'Tech' || c.subtype === 'Hosting' || c.subtype === 'PageCount' || c.subtype === 'Budget');
-  const acceptanceItems = constraints.filter((c) => c.subtype === 'Acceptance');
-
-  const bulletList = (items, mapFn) =>
-    items.length > 0 ? items.map((i) => `• ${mapFn(i)}`).join('\n') : 'To be confirmed';
-
-  const overviewParts = [];
-  if (deliverables.length > 0) {
-    overviewParts.push(
-      `This brief covers confirmed requirements for ${projectTitle}: ${deliverables
-        .map((d) => d.requirement.toLowerCase())
-        .join(', ')}.`
-    );
-  } else {
-    overviewParts.push(
-      `Project scope for ${projectTitle} based strictly on explicitly stated information in the client request. Specific deliverables remain to be confirmed.`
-    );
-  }
-  const audience = constraints.find((c) => c.subtype === 'Audience');
-  if (audience) {
-    overviewParts.push(`Target audience noted: ${audience.requirement}.`);
-  }
-  if (unclear.length > 0 || missing.length > 0) {
-    overviewParts.push(
-      `All unstated or ambiguous details (${unclear.length} unclear, ${missing.length} missing) remain marked as "To be confirmed" and are not treated as commitments.`
-    );
-  }
-
-  // Objectives strictly from stated goals / outcomes (do not invent KPIs!)
-  const goalMatch = findExactQuote(
-    text,
-    /\b(?:goal is to|aim(?:s|ing)? to|objective is to|want(?:s)? to|so that|in order to|help(?:s)? (?:users|customers))\s+[^.!?\n]{8,120}/i
-  );
-  const objectives = goalMatch
-    ? `• ${goalMatch.quote.trim()} (stated in client request)\n• Additional measurable business objectives: To be confirmed`
-    : 'To be confirmed';
-
-  const confirmedDeliverablesText = bulletList(deliverables, (d) => `${d.requirement} (Evidence: "${d.quote}")`);
-  const confirmedFeaturesText = bulletList(features, (f) => `${f.requirement} (Evidence: "${f.quote}")`);
-
-  const designText =
-    designItems.length > 0
-      ? bulletList(designItems, (d) => `${d.requirement} (Evidence: "${d.quote}")`)
-      : 'To be confirmed';
-
-  const techText =
-    techItems.length > 0
-      ? bulletList(techItems, (t) => `${t.requirement} (Evidence: "${t.quote}")`)
-      : 'To be confirmed';
-
-  const clientRespText =
-    clientResps.length > 0
-      ? bulletList(clientResps, (r) => `${r.requirement} (Evidence: "${r.quote}")`)
-      : 'To be confirmed';
-
-  const devRespLines = [];
-  if (devResps.length > 0) {
-    devResps.forEach((r) => devRespLines.push(`• ${r.requirement} (Evidence: "${r.quote}")`));
-  }
-  if (deliverables.length > 0) {
-    devRespLines.push(`• Deliver confirmed deliverable(s): ${deliverables.map((d) => d.requirement).join(', ')}`);
-  }
-  if (features.length > 0) {
-    devRespLines.push(`• Implement confirmed feature(s) once specifications are clarified: ${features.map((f) => f.requirement).join(', ')}`);
-  }
-  const devRespText = devRespLines.length > 0 ? devRespLines.join('\n') : 'To be confirmed';
-
-  const timelineText =
-    deadlines.length > 0
-      ? bulletList(deadlines, (d) => `${d.requirement} (Evidence: "${d.quote}")`)
-      : 'To be confirmed';
-
-  const acceptanceText =
-    acceptanceItems.length > 0
-      ? bulletList(acceptanceItems, (a) => `${a.requirement} (Evidence: "${a.quote}")`)
-      : 'To be confirmed';
-
-  const tbcLines = [];
-  unclear.forEach((u) => tbcLines.push(`• [Unclear] ${u.statement} — "${u.quote}"`));
-  missing.forEach((m) => tbcLines.push(`• [Missing] ${m.field} — ${m.reason}`));
-  conflicts.forEach((c) => tbcLines.push(`• [Conflict] ${c.title}: ${c.description}`));
-  const tbcText = tbcLines.length > 0 ? tbcLines.join('\n') : 'None identified — review with client before sign-off.';
-
-  // Combined legacy keys + full 11-section structure matching spec
-  return {
-    overview: overviewParts.join(' '),
-    objectives,
-    confirmed_deliverables: confirmedDeliverablesText,
-    confirmed_features: confirmedFeaturesText,
-    design_requirements: designText,
-    technical_requirements: techText,
-    client_responsibilities: clientRespText,
-    developer_responsibilities: devRespText,
-    timeline: timelineText,
-    acceptance_criteria: acceptanceText,
-    items_to_be_confirmed: tbcText,
-    // Compatibility summary fields requested in sample schema
-    requirements: `Deliverables:\n${confirmedDeliverablesText}\n\nFeatures:\n${confirmedFeaturesText}\n\nDesign:\n${designText}\n\nTechnical:\n${techText}`,
-    responsibilities: `Client Responsibilities:\n${clientRespText}\n\nDeveloper Responsibilities:\n${devRespText}`,
-  };
-}
-
 export function generateClarificationQuestions({ unclear = [], missing = [], conflicts = [], variant = 0 }) {
   const questions = [];
   const usedTopics = new Set();
@@ -635,11 +524,15 @@ export function generateClarificationQuestions({ unclear = [], missing = [], con
     });
   };
 
-  // Conflicts are always High priority
+  // Conflicts are always High priority (use detector's exact two-quote question when available)
   for (const conflict of conflicts) {
     const qText =
-      variant % 2 === 0
+      variant % 2 === 0 && conflict.question
+        ? conflict.question
+        : variant % 2 === 0
         ? `We noticed a potential conflict regarding ${conflict.title.toLowerCase()} (${conflict.description}). Which priority should take precedence?`
+        : conflict.quotes?.length >= 2
+        ? `How should we reconcile "${conflict.quotes[0]}" and "${conflict.quotes[1]}" (${conflict.title.toLowerCase()}) before locking scope?`
         : `Could you clarify how to resolve: ${conflict.title.toLowerCase()}? Understanding the trade-off will keep scope and timeline realistic.`;
     addQuestion(qText, 'High', `conflict:${conflict.title}`, conflict.description, 'Scope & Cost');
   }
@@ -743,7 +636,6 @@ export function analyseWithRules(rawText) {
   const confirmed = [];
   const unclear = [];
   const vaguePhrases = [];
-  const conflicts = [];
   const missing = [];
 
   // 1. Deliverables (Confirmed)
@@ -1000,102 +892,8 @@ export function analyseWithRules(rawText) {
     id: `u-${idx + 1}`,
   }));
 
-  // 8. Conflict Detection
-  const hasSimpleOrStatic = /\b(?:simple|basic|minimal|static\s+(?:site|website|html)|brochure\s+(?:site|website)|no\s+backend)\b/i.test(text);
-  const complexFeatureMatches = [
-    /\b(?:online\s+booking|reservations?|scheduling)\b/i.test(text) ? 'online booking' : null,
-    /\b(?:payments?|checkout|subscriptions?|stripe|paypal|razorpay)\b/i.test(text) ? 'payments' : null,
-    /\b(?:login|user\s+accounts?|authentication|roles?)\b/i.test(text) ? 'user accounts' : null,
-    /\b(?:admin\s+panel|dashboard|cms|database)\b/i.test(text) ? 'admin/backend data' : null,
-    /\b(?:multi[- ]?language|multilingual)\b/i.test(text) ? 'multi-language support' : null,
-    /\b(?:real[- ]?time|live\s+chat|websocket)\b/i.test(text) ? 'real-time features' : null,
-  ].filter(Boolean);
-
-  if (/\b(?:static\s+(?:site|website|html)|no\s+backend)\b/i.test(text) && complexFeatureMatches.length > 0) {
-    conflicts.push({
-      id: 'cf-1',
-      title: 'Static site vs. dynamic functionality',
-      description: `The request mentions a static/no-backend setup alongside dynamic features (${complexFeatureMatches.join(', ')}), which typically require a backend or third-party service.`,
-      quotes: [
-        findExactQuote(text, /\b(?:static\s+(?:site|website|html)|no\s+backend)\b/i)?.quote,
-      ].filter(Boolean),
-    });
-  } else if (hasSimpleOrStatic && complexFeatureMatches.length >= 2) {
-    conflicts.push({
-      id: `cf-${conflicts.length + 1}`,
-      title: '"Simple/minimal" wording vs. multi-feature scope',
-      description: `The request describes the project as simple/basic/minimal yet asks for ${complexFeatureMatches.join(', ')}. Clarify MVP priorities versus phase-2 features.`,
-      quotes: [
-        findExactQuote(text, /\b(?:simple|basic|minimal)\b/i)?.quote,
-      ].filter(Boolean),
-    });
-  }
-
-  if (/\b(?:no\s+login|without\s+login|no\s+accounts?)\b/i.test(text) && /\b(?:user\s+profile|dashboard|saved\s+orders|member\s+portal|account\s+settings)\b/i.test(text)) {
-    conflicts.push({
-      id: `cf-${conflicts.length + 1}`,
-      title: 'No-login requirement vs. personalised account features',
-      description: 'The request rules out login/accounts while also asking for features that typically depend on user identification.',
-      quotes: [
-        findExactQuote(text, /\b(?:no\s+login|without\s+login|no\s+accounts?)\b/i)?.quote,
-        findExactQuote(text, /\b(?:user\s+profile|dashboard|saved\s+orders|member\s+portal|account\s+settings)\b/i)?.quote,
-      ].filter(Boolean),
-    });
-  }
-
-  if (/\b(?:low[- ]?cost|cheap|tiny\s+budget|very\s+low\s+budget|minimal\s+budget|under\s+[$€£₹]\s?[1-5]00)\b/i.test(text) && complexFeatureMatches.length >= 2) {
-    conflicts.push({
-      id: `cf-${conflicts.length + 1}`,
-      title: 'Tight budget expectation vs. complex feature scope',
-      description: `Low-budget language conflicts with multiple dynamic requirements (${complexFeatureMatches.join(', ')}). Confirm phased MVP scope or realistic budget.`,
-      quotes: [
-        findExactQuote(text, /\b(?:low[- ]?cost|cheap|tiny\s+budget|very\s+low\s+budget|minimal\s+budget|under\s+[$€£₹]\s?[1-5]00)\b/i)?.quote,
-      ].filter(Boolean),
-    });
-  }
-
-  if (/\b(?:tomorrow|tonight|in\s+1\s+day|within\s+24\s+hours?|in\s+2\s+days?|asap|immediately)\b/i.test(text) && complexFeatureMatches.length >= 2) {
-    conflicts.push({
-      id: `cf-${conflicts.length + 1}`,
-      title: 'Urgent timeline vs. complex deliverables',
-      description: `Urgent turnaround language appears alongside ${complexFeatureMatches.join(', ')}, which typically needs scoping, design, QA, and deployment time.`,
-      quotes: [
-        findExactQuote(text, /\b(?:tomorrow|tonight|in\s+1\s+day|within\s+24\s+hours?|in\s+2\s+days?|asap|immediately)\b/i)?.quote,
-      ].filter(Boolean),
-    });
-  }
-
-  const uniqueDeadlines = [...new Set(foundDeadlines.map((d) => d.toLowerCase()))];
-  if (uniqueDeadlines.length >= 2) {
-    conflicts.push({
-      id: `cf-${conflicts.length + 1}`,
-      title: 'Multiple timeline statements found',
-      description: `More than one deadline/timeline phrase appears (${foundDeadlines.slice(0, 3).join(' / ')}). Confirm whether they represent separate milestones or a contradiction.`,
-      quotes: foundDeadlines.slice(0, 3),
-    });
-  }
-
-  const uniqueBudgets = [...new Set(foundBudgets.map((b) => b.toLowerCase()))];
-  if (uniqueBudgets.length >= 2) {
-    conflicts.push({
-      id: `cf-${conflicts.length + 1}`,
-      title: 'Multiple budget figures mentioned',
-      description: `More than one budget figure appears (${foundBudgets.slice(0, 3).join(' / ')}). Confirm the final approved budget.`,
-      quotes: foundBudgets.slice(0, 3),
-    });
-  }
-
-  if (/\b(?:provide\s+everything|all\s+content\s+provided|we\s+have\s+everything)\b/i.test(text) && /\b(?:write\s+(?:the\s+)?copy|create\s+(?:the\s+)?content|source\s+(?:the\s+)?images|design\s+(?:a\s+)?logo)\b/i.test(text)) {
-    conflicts.push({
-      id: `cf-${conflicts.length + 1}`,
-      title: 'Overlapping content responsibility',
-      description: 'The request says the client will provide everything while also asking the developer/designer to produce copy, images, or logo assets.',
-      quotes: [
-        findExactQuote(text, /\b(?:provide\s+everything|all\s+content\s+provided|we\s+have\s+everything)\b/i)?.quote,
-        findExactQuote(text, /\b(?:write\s+(?:the\s+)?copy|create\s+(?:the\s+)?content|source\s+(?:the\s+)?images|design\s+(?:a\s+)?logo)\b/i)?.quote,
-      ].filter(Boolean),
-    });
-  }
+  // 8. Scope Conflict Detection (precision detector with both verbatim quotes required)
+  const conflicts = detectScopeConflicts(text);
 
   // 9. Missing Information Checks (only flag items genuinely absent!)
   const checkMissing = (condition, field, reason, priority, impact) => {
@@ -1215,91 +1013,58 @@ export function analyseWithRules(rawText) {
   // Build project title
   const projectTitle = inferProjectTitle(text);
 
-  // Build structured deliverable items & pending confirmation items
-  const deliverableItems = dedupedConfirmed
-    .filter((c) => c.category === 'Deliverable' || c.category === 'Feature')
-    .map((c, idx) => ({
-      id: `del-${idx + 1}`,
-      text: c.requirement,
-      checked: false,
-      source: 'confirmed',
-      quote: c.quote,
-    }));
-
-  // Also include explicit client asset integration if client said they will provide logo/assets
-  const logoResp = dedupedConfirmed.find(
-    (c) => c.category === 'Responsibility' && c.owner === 'Client' && /\blogo\b/i.test(c.quote)
-  );
-  if (logoResp && !deliverableItems.some((d) => /\blogo\b/i.test(d.text))) {
-    deliverableItems.push({
-      id: `del-${deliverableItems.length + 1}`,
-      text: 'Logo integration (client-supplied)',
-      checked: false,
-      source: 'confirmed',
-      quote: logoResp.quote,
-    });
-  }
-
-  const pendingItems = [];
-  dedupedUnclear
-    .filter((u) => u.type === 'scope')
-    .forEach((u, idx) => {
-      pendingItems.push({
-        id: `pend-u-${idx + 1}`,
-        text: u.statement,
-        reason: u.reason,
-        quote: u.quote,
-        type: 'unclear',
-      });
-    });
-  missing.slice(0, 6).forEach((m, idx) => {
-    pendingItems.push({
-      id: `pend-m-${idx + 1}`,
-      text: m.field,
-      reason: m.reason,
-      type: 'missing',
-    });
-  });
-
-  const questions = generateClarificationQuestions({
+  // Build candidate clarification questions
+  const initialQuestions = generateClarificationQuestions({
     unclear: dedupedUnclear,
     missing,
     conflicts,
     variant: 0,
   });
 
-  const generatedBrief = buildGeneratedBrief({
+  // Pass everything through EvidenceGuard (verifies quotes verbatim,
+  // enforces Deliverable-only checklist, synthesizes assumption-free brief on backend)
+  const guarded = applyEvidenceGuard({
+    originalText: rawText,
     projectTitle,
     confirmed: dedupedConfirmed,
     unclear: dedupedUnclear,
     missing,
+    vaguePhrases,
     conflicts,
-    text,
+    candidateDeliverables: null,
+    questions: initialQuestions,
+  });
+
+  const readiness = computeReadinessScore({
+    confirmed: guarded.confirmed,
+    unclear: guarded.unclear,
+    missing: guarded.missing,
+    conflicts: guarded.conflicts,
+    needs_review: guarded.needs_review,
+    questions: guarded.questions,
   });
 
   return {
+    schema_version: '2.0',
     project_title: projectTitle,
     original_request: rawText,
-    confirmed: dedupedConfirmed,
-    unclear: dedupedUnclear.map(({ questionVariants, ...rest }) => rest),
-    missing,
-    vague_phrases: vaguePhrases,
-    conflicts,
-    deliverables: deliverableItems.map((d) => d.text),
-    deliverable_items: deliverableItems,
-    pending_items: pendingItems,
-    questions,
-    generated_brief: generatedBrief,
-    // Keep internal variants for deterministic question regeneration without re-running everything
-    _question_context: {
-      unclear: dedupedUnclear,
-      missing,
-      conflicts,
-    },
+    confirmed: guarded.confirmed,
+    unclear: guarded.unclear,
+    missing: guarded.missing,
+    vague_phrases: guarded.vague_phrases,
+    conflicts: guarded.conflicts,
+    needs_review: guarded.needs_review,
+    deliverables: guarded.deliverables,
+    deliverable_items: guarded.deliverable_items,
+    pending_items: guarded.pending_items,
+    questions: guarded.questions,
+    generated_brief: guarded.generated_brief,
+    evidence_guard: guarded.evidence_guard,
+    readiness,
     analysis_engine: 'rule-based',
     engine_label: 'Rule-Based Analyser',
     engine_detail:
-      'Generated transparently by BriefReady’s deterministic rule-based engine because no AI API key is configured on the server. Review all items before sharing.',
+      'Generated transparently by BriefReady’s deterministic rule-based engine with EvidenceGuard quote verification. No AI API key is configured on the server.',
     disclaimer:
       'Automated analysis should always be reviewed by you before sending to a client. Never treat unconfirmed items as commitments.',
     analysed_at: new Date().toISOString(),

@@ -1,26 +1,39 @@
 /**
- * Optional Live LLM Provider (Gemini or OpenAI)
- * ----------------------------------------------
- * Runs strictly on the Node.js server — API keys are NEVER exposed to the client.
- * Enforces strict JSON output AND verifies every returned evidence quote
- * actually exists verbatim in the original request.
+ * Optional Live LLM Provider (Gemini or OpenAI) with EvidenceGuard & Timeouts
+ * ----------------------------------------------------------------------------
+ * Runs strictly on the Node.js server — API keys are NEVER exposed to clients.
+ * Security & trust guarantees:
+ *   1. Enforces AbortController request timeout (`AI_TIMEOUT_MS`, default 15s).
+ *   2. Never leaks API keys or raw upstream error payloads.
+ *   3. Passes ALL AI outputs through `applyEvidenceGuard()` so hallucinated
+ *      quotes & unsupported deliverables are moved to `needs_review`.
+ *   4. Completely ignores raw AI `generated_brief` text and synthesizes the
+ *      11-section brief on the backend from validated confirmed facts only.
  */
+
+import { applyEvidenceGuard } from './evidenceGuard.js';
+import { detectScopeConflicts } from './conflictDetector.js';
+import { computeReadinessScore } from '../shared/readiness.js';
+
+const DEFAULT_TIMEOUT_MS = 15000;
 
 export function getAIStatus() {
   if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()) {
+    const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
     return {
       configured: true,
       provider: 'gemini',
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-      label: `AI (${process.env.GEMINI_MODEL || 'gemini-2.5-flash'})`,
+      model,
+      label: `AI (${model})`,
     };
   }
   if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) {
+    const model = (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
     return {
       configured: true,
       provider: 'openai',
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-      label: `AI (${process.env.OPENAI_MODEL || 'gpt-4o-mini'})`,
+      model,
+      label: `AI (${model})`,
     };
   }
   return {
@@ -31,18 +44,34 @@ export function getAIStatus() {
   };
 }
 
+export function redactSecrets(input) {
+  return String(input || '')
+    .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[REDACTED_GEMINI_KEY]')
+    .replace(/sk-[0-9A-Za-z\-_]{10,}/g, '[REDACTED_API_KEY]')
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
+}
+
+function getTimeoutMs() {
+  const parsed = Number(process.env.AI_TIMEOUT_MS);
+  if (Number.isFinite(parsed) && parsed >= 1000 && parsed <= 60000) {
+    return parsed;
+  }
+  return DEFAULT_TIMEOUT_MS;
+}
+
 const SYSTEM_PROMPT = `You are BriefReady, a rigorous, responsible project brief analyst for freelancers and agencies.
 
 CORE RULES (NON-NEGOTIABLE):
 1. NEVER invent, assume, or hallucinate requirements, deadlines, budgets, page counts, technologies, or features.
-2. Every item in "confirmed" and "unclear" MUST include an EXACT verbatim "quote" copied character-for-character from the user's request.
-3. Clearly separate:
+2. Every item in "confirmed", "unclear", and "vague_phrases" MUST include an EXACT verbatim "quote" copied character-for-character from the user's request.
+3. For "conflicts", include BOTH conflicting exact verbatim quotes in "quotes": [quote1, quote2], explain why they conflict in "description", and include a targeted "question".
+4. Do NOT flag ordinary compatible requirements as conflicts (e.g., responsive website with menu page and online booking is NOT a conflict).
+5. Clearly separate:
    - "confirmed": explicitly stated facts/deliverables/features/responsibilities/constraints/deadlines.
-   - "unclear": ambiguous terms (e.g. modern, simple, user-friendly, professional, attractive, fast, quickly, ASAP, easy to use, fully functional, high quality) or underspecified features (e.g. online booking without payment/email details).
-   - "missing": important project details NOT mentioned in the request (e.g. page count, target audience, content/copywriting, imagery/brand assets, mobile responsiveness, hosting, budget, deadline, technical constraints, acceptance criteria).
-4. Generate "generated_brief" strictly from confirmed items. Unspecified sections MUST literally say "To be confirmed".
-5. Detect any conflicting statements in "conflicts".
-6. Prioritise "questions" as "High", "Medium", or "Low" based on impact on scope, cost, timeline, and delivery. Do NOT ask questions already answered in the request.
+   - "unclear": ambiguous terms (modern, simple, user-friendly, professional, attractive, fast, quickly, ASAP, easy to use, fully functional, high quality) or underspecified features.
+   - "missing": important project details NOT mentioned in the request.
+6. Put ONLY confirmed Deliverable items in "deliverables" (never features or assumptions).
+7. Prioritise "questions" as "High", "Medium", or "Low". Do NOT ask questions already answered in the request.
 
 Return ONLY valid JSON matching this exact structure:
 {
@@ -60,249 +89,222 @@ Return ONLY valid JSON matching this exact structure:
     { "phrase": "...", "quote": "exact verbatim substring", "reason": "...", "clarify": "...", "priority": "High|Medium|Low" }
   ],
   "conflicts": [
-    { "title": "...", "description": "...", "quotes": ["exact verbatim substring"] }
+    { "title": "...", "description": "...", "quotes": ["quote 1", "quote 2"], "question": "..." }
   ],
-  "deliverables": ["confirmed deliverable 1"],
-  "pending_items": [
-    { "text": "...", "reason": "...", "type": "unclear|missing" }
-  ],
+  "deliverables": ["exact name of confirmed Deliverable requirement"],
   "questions": [
     { "question": "...", "priority": "High|Medium|Low", "topic": "...", "reason": "...", "impact": "..." }
-  ],
-  "generated_brief": {
-    "overview": "...",
-    "objectives": "...",
-    "confirmed_deliverables": "...",
-    "confirmed_features": "...",
-    "design_requirements": "...",
-    "technical_requirements": "...",
-    "client_responsibilities": "...",
-    "developer_responsibilities": "...",
-    "timeline": "...",
-    "acceptance_criteria": "...",
-    "items_to_be_confirmed": "..."
-  }
+  ]
 }`;
 
-function extractJson(raw) {
+export function extractJson(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('Model returned an empty response.');
+  }
   const cleaned = raw
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```\s*$/i, '')
     .trim();
+
+  // If the entire payload parses directly as JSON, enforce object shape (reject arrays/primitives)
+  if (cleaned.startsWith('[') || cleaned.startsWith('{')) {
+    const direct = JSON.parse(cleaned);
+    if (!direct || typeof direct !== 'object' || Array.isArray(direct)) {
+      throw new Error('Model response JSON must be an object.');
+    }
+    return direct;
+  }
+
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
-  if (start === -1 || end === -1) throw new Error('Model response did not contain valid JSON.');
-  return JSON.parse(cleaned.slice(start, end + 1));
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error('Model response did not contain valid JSON.');
+  }
+  const parsed = JSON.parse(cleaned.slice(start, end + 1));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Model response JSON must be an object.');
+  }
+  return parsed;
 }
 
-function verifyVerbatim(originalText, quote) {
-  if (!quote || typeof quote !== 'string') return '';
-  if (originalText.includes(quote)) return quote;
-  const idx = originalText.toLowerCase().indexOf(quote.toLowerCase());
-  if (idx !== -1) return originalText.slice(idx, idx + quote.length);
-  return '';
-}
+/**
+ * Sanitizes, EvidenceGuards, conflict-checks, brief-builds, and readiness-scores
+ * ANY raw AI JSON payload. Raw AI `generated_brief` text is intentionally ignored.
+ */
+export function sanitizeAIResult(parsed, originalText, status = getAIStatus()) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid AI payload structure.');
+  }
 
-function sanitizeAIResult(parsed, originalText, status) {
-  const confirmed = (Array.isArray(parsed.confirmed) ? parsed.confirmed : [])
-    .map((c, idx) => ({
-      id: `c-${idx + 1}`,
-      requirement: String(c.requirement || '').trim(),
-      quote: verifyVerbatim(originalText, String(c.quote || '').trim()),
-      category: ['Deliverable', 'Feature', 'Responsibility', 'Constraint', 'Deadline'].includes(c.category)
-        ? c.category
-        : 'Feature',
-      owner: c.owner || undefined,
-      subtype: c.subtype || undefined,
-    }))
-    .filter((c) => c.requirement && c.quote);
+  const projectTitle =
+    typeof parsed.project_title === 'string' && parsed.project_title.trim()
+      ? parsed.project_title.trim().slice(0, 120)
+      : 'Project Brief';
 
-  const unclear = (Array.isArray(parsed.unclear) ? parsed.unclear : [])
-    .map((u, idx) => ({
-      id: `u-${idx + 1}`,
-      statement: String(u.statement || '').trim(),
-      phrase: String(u.phrase || u.quote || '').trim(),
-      quote: verifyVerbatim(originalText, String(u.quote || '').trim()),
-      reason: String(u.reason || '').trim(),
-      clarify: String(u.clarify || u.reason || '').trim(),
-      priority: ['High', 'Medium', 'Low'].includes(u.priority) ? u.priority : 'Medium',
-      type: u.type === 'scope' ? 'scope' : 'vague',
-    }))
-    .filter((u) => u.statement && u.quote);
+  // Combine AI-reported conflicts with deterministic detector (deduplicated & quote-verified in EvidenceGuard)
+  const aiConflicts = Array.isArray(parsed.conflicts) ? parsed.conflicts : [];
+  const deterministicConflicts = detectScopeConflicts(originalText);
+  const mergedConflicts = [...aiConflicts, ...deterministicConflicts];
 
-  const vaguePhrases = (Array.isArray(parsed.vague_phrases) ? parsed.vague_phrases : [])
-    .map((v, idx) => ({
-      id: `v-${idx + 1}`,
-      phrase: String(v.phrase || v.quote || '').trim(),
-      quote: verifyVerbatim(originalText, String(v.quote || '').trim()),
-      reason: String(v.reason || '').trim(),
-      clarify: String(v.clarify || '').trim(),
-      priority: ['High', 'Medium', 'Low'].includes(v.priority) ? v.priority : 'Medium',
-    }))
-    .filter((v) => v.quote);
+  const guarded = applyEvidenceGuard({
+    originalText,
+    projectTitle,
+    confirmed: Array.isArray(parsed.confirmed) ? parsed.confirmed : [],
+    unclear: Array.isArray(parsed.unclear) ? parsed.unclear : [],
+    missing: Array.isArray(parsed.missing) ? parsed.missing : [],
+    vaguePhrases: Array.isArray(parsed.vague_phrases) ? parsed.vague_phrases : [],
+    conflicts: mergedConflicts,
+    candidateDeliverables: Array.isArray(parsed.deliverables) ? parsed.deliverables : [],
+    questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+  });
 
-  const missing = (Array.isArray(parsed.missing) ? parsed.missing : [])
-    .map((m, idx) => ({
-      id: `m-${idx + 1}`,
-      field: String(m.field || '').trim(),
-      reason: String(m.reason || '').trim(),
-      priority: ['High', 'Medium', 'Low'].includes(m.priority) ? m.priority : 'Medium',
-      impact: String(m.impact || 'Scope').trim(),
-    }))
-    .filter((m) => m.field);
-
-  const conflicts = (Array.isArray(parsed.conflicts) ? parsed.conflicts : [])
-    .map((cf, idx) => ({
-      id: `cf-${idx + 1}`,
-      title: String(cf.title || '').trim(),
-      description: String(cf.description || '').trim(),
-      quotes: (Array.isArray(cf.quotes) ? cf.quotes : [])
-        .map((q) => verifyVerbatim(originalText, String(q || '').trim()))
-        .filter(Boolean),
-    }))
-    .filter((cf) => cf.title);
-
-  const deliverableItems = (Array.isArray(parsed.deliverables) ? parsed.deliverables : [])
-    .map((d, idx) => ({
-      id: `del-${idx + 1}`,
-      text: typeof d === 'string' ? d.trim() : String(d?.text || '').trim(),
-      checked: false,
-      source: 'confirmed',
-    }))
-    .filter((d) => d.text);
-
-  const pendingItems = (Array.isArray(parsed.pending_items) ? parsed.pending_items : [])
-    .map((p, idx) => ({
-      id: `pend-${idx + 1}`,
-      text: String(p.text || '').trim(),
-      reason: String(p.reason || '').trim(),
-      type: p.type === 'unclear' ? 'unclear' : 'missing',
-    }))
-    .filter((p) => p.text);
-
-  const order = { High: 0, Medium: 1, Low: 2 };
-  const questions = (Array.isArray(parsed.questions) ? parsed.questions : [])
-    .map((q, idx) => ({
-      id: `q-${idx + 1}`,
-      question: String(q.question || '').trim(),
-      priority: ['High', 'Medium', 'Low'].includes(q.priority) ? q.priority : 'Medium',
-      topic: String(q.topic || `topic-${idx + 1}`),
-      reason: String(q.reason || '').trim(),
-      impact: String(q.impact || 'Scope').trim(),
-      answered: false,
-    }))
-    .filter((q) => q.question)
-    .sort((a, b) => (order[a.priority] ?? 2) - (order[b.priority] ?? 2))
-    .map((q, idx) => ({ ...q, order: idx + 1 }));
-
-  const gb = parsed.generated_brief || {};
-  const generatedBrief = {
-    overview: String(gb.overview || 'To be confirmed'),
-    objectives: String(gb.objectives || 'To be confirmed'),
-    confirmed_deliverables: String(gb.confirmed_deliverables || 'To be confirmed'),
-    confirmed_features: String(gb.confirmed_features || 'To be confirmed'),
-    design_requirements: String(gb.design_requirements || 'To be confirmed'),
-    technical_requirements: String(gb.technical_requirements || 'To be confirmed'),
-    client_responsibilities: String(gb.client_responsibilities || 'To be confirmed'),
-    developer_responsibilities: String(gb.developer_responsibilities || 'To be confirmed'),
-    timeline: String(gb.timeline || 'To be confirmed'),
-    acceptance_criteria: String(gb.acceptance_criteria || 'To be confirmed'),
-    items_to_be_confirmed: String(gb.items_to_be_confirmed || 'To be confirmed'),
-    requirements: `${gb.confirmed_deliverables || 'To be confirmed'}\n\n${gb.confirmed_features || 'To be confirmed'}`,
-    responsibilities: `Client:\n${gb.client_responsibilities || 'To be confirmed'}\n\nDeveloper:\n${gb.developer_responsibilities || 'To be confirmed'}`,
-  };
+  const readiness = computeReadinessScore({
+    confirmed: guarded.confirmed,
+    unclear: guarded.unclear,
+    missing: guarded.missing,
+    conflicts: guarded.conflicts,
+    needs_review: guarded.needs_review,
+    questions: guarded.questions,
+  });
 
   return {
-    project_title: String(parsed.project_title || 'Project Brief').trim(),
+    schema_version: '2.0',
+    project_title: projectTitle,
     original_request: originalText,
-    confirmed,
-    unclear,
-    missing,
-    vague_phrases: vaguePhrases,
-    conflicts,
-    deliverables: deliverableItems.map((d) => d.text),
-    deliverable_items: deliverableItems,
-    pending_items: pendingItems,
-    questions,
-    generated_brief: generatedBrief,
-    _question_context: { unclear, missing, conflicts },
+    confirmed: guarded.confirmed,
+    unclear: guarded.unclear,
+    missing: guarded.missing,
+    vague_phrases: guarded.vague_phrases,
+    conflicts: guarded.conflicts,
+    needs_review: guarded.needs_review,
+    deliverables: guarded.deliverables,
+    deliverable_items: guarded.deliverable_items,
+    pending_items: guarded.pending_items,
+    questions: guarded.questions,
+    generated_brief: guarded.generated_brief,
+    evidence_guard: guarded.evidence_guard,
+    readiness,
     analysis_engine: 'ai',
     engine_label: status.label,
-    engine_detail: `Analysed via ${status.provider.toUpperCase()} (${status.model}) with server-side verbatim evidence quote verification. Please review before sharing with your client.`,
+    engine_detail: `Analysed via ${String(status.provider || 'AI').toUpperCase()} (${
+      status.model || 'configured model'
+    }). Verified by EvidenceGuard — ${guarded.evidence_guard.moved_to_review} unsupported item(s) moved to Needs Review, and the project brief was built on the backend from validated confirmed facts only.`,
     disclaimer:
       'AI-generated analysis should always be reviewed by you before sending to a client. Never treat unconfirmed items as commitments.',
     analysed_at: new Date().toISOString(),
   };
 }
 
-async function callLLM(userPrompt, status) {
+async function fetchWithTimeout(url, options, timeoutMs, fetchImpl = fetch) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`AI provider request timed out after ${Math.round(timeoutMs / 1000)}s.`);
+    }
+    throw new Error(redactSecrets(err?.message || 'AI provider network failure.'));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function callLLM(userPrompt, status, { fetchImpl = fetch, timeoutMs = getTimeoutMs() } = {}) {
   if (status.provider === 'gemini') {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) throw new Error('Gemini API key missing.');
+
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       status.model
-    )}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY.trim())}`;
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+          },
+        }),
+      },
+      timeoutMs,
+      fetchImpl
+    );
+
     if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 200)}`);
+      throw new Error(`Gemini API returned HTTP ${res.status}.`);
     }
     const data = await res.json();
-    return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (typeof text !== 'string' || !text.trim()) {
+      throw new Error('Gemini returned an unexpected response payload.');
+    }
+    return text;
   }
 
   if (status.provider === 'openai') {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY.trim()}`,
+    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    if (!apiKey) throw new Error('OpenAI API key missing.');
+
+    const res = await fetchWithTimeout(
+      'https://api.openai.com/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: status.model,
+          temperature: 0.1,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
       },
-      body: JSON.stringify({
-        model: status.model,
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-    });
+      timeoutMs,
+      fetchImpl
+    );
+
     if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`OpenAI API error (${res.status}): ${errText.slice(0, 200)}`);
+      throw new Error(`OpenAI API returned HTTP ${res.status}.`);
     }
     const data = await res.json();
-    return data?.choices?.[0]?.message?.content || '';
+    const text = data?.choices?.[0]?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) {
+      throw new Error('OpenAI returned an unexpected response payload.');
+    }
+    return text;
   }
 
   throw new Error('No AI provider configured.');
 }
 
-export async function analyseWithAI(rawText) {
-  const status = getAIStatus();
+export async function analyseWithAI(rawText, options = {}) {
+  const status = options.status || getAIStatus();
   if (!status.configured) {
     throw new Error('AI API is not configured.');
   }
   const userPrompt = `Analyse the following client project request strictly according to your rules. Return JSON only.\n\nPROJECT REQUEST:\n"""\n${rawText}\n"""`;
-  const outputText = await callLLM(userPrompt, status);
+  const outputText = await callLLM(userPrompt, status, options);
   const parsed = extractJson(outputText);
   return sanitizeAIResult(parsed, rawText, status);
 }
 
-export async function regenerateQuestionsWithAI({ originalRequest, confirmed, unclear, missing, conflicts }) {
-  const status = getAIStatus();
+export async function regenerateQuestionsWithAI(
+  { originalRequest, confirmed = [], unclear = [], missing = [], conflicts = [] },
+  options = {}
+) {
+  const status = options.status || getAIStatus();
   if (!status.configured) {
     throw new Error('AI API is not configured.');
   }
@@ -317,20 +319,24 @@ Unclear: ${JSON.stringify(unclear.map((u) => ({ statement: u.statement, quote: u
 Missing: ${JSON.stringify(missing.map((m) => ({ field: m.field, reason: m.reason })))}
 Conflicts: ${JSON.stringify(conflicts.map((c) => ({ title: c.title, description: c.description })))}`;
 
-  const outputText = await callLLM(prompt, status);
+  const outputText = await callLLM(prompt, status, options);
   const parsed = extractJson(outputText);
   const order = { High: 0, Medium: 1, Low: 2 };
-  return (Array.isArray(parsed.questions) ? parsed.questions : [])
-    .map((q, idx) => ({
-      id: `q-${idx + 1}`,
-      question: String(q.question || '').trim(),
+  const questions = (Array.isArray(parsed.questions) ? parsed.questions : [])
+    .filter((q) => q && typeof q === 'object' && String(q.question || '').trim())
+    .map((q) => ({
+      question: String(q.question).trim(),
       priority: ['High', 'Medium', 'Low'].includes(q.priority) ? q.priority : 'Medium',
-      topic: String(q.topic || `topic-${idx + 1}`),
+      topic: String(q.topic || '').trim() || 'clarification',
       reason: String(q.reason || '').trim(),
       impact: String(q.impact || 'Scope').trim(),
       answered: false,
     }))
-    .filter((q) => q.question)
     .sort((a, b) => (order[a.priority] ?? 2) - (order[b.priority] ?? 2))
-    .map((q, idx) => ({ ...q, order: idx + 1 }));
+    .map((q, idx) => ({ ...q, id: `q-${idx + 1}`, order: idx + 1 }));
+
+  if (questions.length === 0) {
+    throw new Error('Model returned no valid clarification questions.');
+  }
+  return questions;
 }

@@ -156,7 +156,33 @@ export function formatCompleteAnalysisText(analysis) {
       '',
       `POTENTIAL CONFLICTS (${analysis.conflicts.length})`,
       '-------------------',
-      ...analysis.conflicts.map((cf, i) => `${i + 1}. ${cf.title}: ${cf.description}`)
+      ...analysis.conflicts.map(
+        (cf, i) =>
+          `${i + 1}. ${cf.title}: ${cf.description}${
+            cf.quotes?.length ? `\n   Quotes: ${cf.quotes.map((q) => `"${q}"`).join(' vs. ')}` : ''
+          }`
+      )
+    );
+  }
+
+  if ((analysis.needs_review || []).length > 0) {
+    sections.push(
+      '',
+      `NEEDS REVIEW — UNSUPPORTED / UNVERIFIED (${analysis.needs_review.length})`,
+      '-----------------------------------------',
+      ...analysis.needs_review.map(
+        (nr, i) => `${i + 1}. [${nr.source_type}] ${nr.statement} — ${nr.reason}`
+      )
+    );
+  }
+
+  if (analysis.readiness) {
+    sections.push(
+      '',
+      `BRIEF READINESS SCORE: ${analysis.readiness.score}/100 (${analysis.readiness.label})`,
+      '------------------------------------------------',
+      analysis.readiness.formula || '',
+      `Note: ${analysis.readiness.disclaimer || 'Documentation completeness indicator only, not a prediction of project success.'}`
     );
   }
 

@@ -147,7 +147,12 @@ export function exportBriefToPDF(analysis) {
     { label: 'CONFIRMED', value: String((analysis.confirmed || []).length), color: COLORS.greenText, bg: COLORS.greenBg },
     { label: 'UNCLEAR', value: String((analysis.unclear || []).length), color: COLORS.amberText, bg: COLORS.amberBg },
     { label: 'MISSING', value: String((analysis.missing || []).length), color: COLORS.redText, bg: COLORS.redBg },
-    { label: 'QUESTIONS', value: String((analysis.questions || []).filter((q) => !q.answered).length), color: COLORS.indigo, bg: [238, 242, 255] },
+    {
+      label: 'READINESS',
+      value: analysis.readiness ? `${analysis.readiness.score}/100` : String((analysis.questions || []).filter((q) => !q.answered).length),
+      color: COLORS.indigo,
+      bg: [238, 242, 255],
+    },
   ];
   kpis.forEach((k, idx) => {
     const x = margin + idx * (boxW + 8);
@@ -234,6 +239,32 @@ export function exportBriefToPDF(analysis) {
         [254, 215, 170],
         COLORS.redText,
         m.reason
+      );
+    }
+  }
+
+  // 4b. Conflicts & Needs Review (when present)
+  if ((analysis.conflicts || []).length > 0) {
+    drawSectionHeading(`Scope Conflicts Detected (${analysis.conflicts.length})`, [185, 28, 28]);
+    for (const cf of analysis.conflicts) {
+      drawCard(
+        cf.title,
+        [254, 242, 242],
+        [254, 202, 202],
+        [153, 27, 27],
+        `${cf.description}${cf.quotes?.length ? ` | Quotes: ${cf.quotes.map((q) => `"${q}"`).join(' vs. ')}` : ''}`
+      );
+    }
+  }
+  if ((analysis.needs_review || []).length > 0) {
+    drawSectionHeading(`Needs Review - EvidenceGuard (${analysis.needs_review.length})`, [190, 18, 60]);
+    for (const nr of analysis.needs_review) {
+      drawCard(
+        `[${nr.source_type}] ${nr.statement}`,
+        [255, 241, 242],
+        [254, 205, 211],
+        [159, 18, 57],
+        nr.reason
       );
     }
   }

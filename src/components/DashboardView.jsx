@@ -145,6 +145,7 @@ export function DashboardView({
                 <tr className="border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 bg-white">
                   <th className="px-5 py-3">Project</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Readiness</th>
                   <th className="px-4 py-3">Engine</th>
                   <th className="px-4 py-3">Updated</th>
                   <th className="px-5 py-3 text-right">Actions</th>
@@ -185,6 +186,25 @@ export function DashboardView({
                           {uCount > 0 && <StatusBadge variant="unclear">{uCount} unclear</StatusBadge>}
                           {mCount > 0 && <StatusBadge variant="missing">{mCount} missing</StatusBadge>}
                         </div>
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {a.readiness ? (
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                              a.readiness.color === 'emerald'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : a.readiness.color === 'brand'
+                                ? 'bg-brand-50 text-brand-700 border-brand-200'
+                                : a.readiness.color === 'amber'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-orange-50 text-orange-700 border-orange-200'
+                            }`}
+                          >
+                            {a.readiness.score}/100
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <span className="text-xs text-slate-600 font-medium">

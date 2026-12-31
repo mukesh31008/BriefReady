@@ -77,7 +77,8 @@ export function DeliverablesView({
             Deliverables Checklist
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Confirmed deliverables only. Unconfirmed items stay isolated under Pending Confirmation.
+            Generated exclusively from validated confirmed <strong>Deliverable</strong> items.
+            Features, unverified items, and pending decisions stay strictly separate.
           </p>
         </div>
 
@@ -271,12 +272,22 @@ export function DeliverablesView({
                   <div className="flex items-center gap-2">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                        p.type === 'unclear'
+                        p.type === 'conflict'
+                          ? 'bg-red-100 text-red-800'
+                          : p.type === 'needs_review'
+                          ? 'bg-rose-100 text-rose-800'
+                          : p.type === 'unclear'
                           ? 'bg-amber-100 text-amber-800'
                           : 'bg-orange-100 text-orange-800'
                       }`}
                     >
-                      {p.type === 'unclear' ? 'Unclear' : 'Missing'}
+                      {p.type === 'conflict'
+                        ? 'Conflict'
+                        : p.type === 'needs_review'
+                        ? 'Needs Review'
+                        : p.type === 'unclear'
+                        ? 'Unclear'
+                        : 'Missing'}
                     </span>
                     <p className="text-sm font-semibold text-slate-900">{p.text}</p>
                   </div>

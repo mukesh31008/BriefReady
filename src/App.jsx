@@ -27,9 +27,21 @@ import {
   formatCompleteAnalysisText,
 } from './utils/formatters.js';
 import { exportBriefToPDF } from './utils/pdfExport.js';
+import { computeReadinessScore } from '../shared/readiness.js';
+
+function normalizeStoredAnalysis(item) {
+  if (!item || typeof item !== 'object') return item;
+  const needsReview = Array.isArray(item.needs_review) ? item.needs_review : [];
+  return {
+    ...item,
+    needs_review: needsReview,
+    conflicts: Array.isArray(item.conflicts) ? item.conflicts : [],
+    readiness: computeReadinessScore({ ...item, needs_review: needsReview }),
+  };
+}
 
 export default function App() {
-  const [analyses, setAnalyses] = useState(() => loadAnalyses());
+  const [analyses, setAnalyses] = useState(() => loadAnalyses().map(normalizeStoredAnalysis));
   const [activeId, setActiveId] = useState(() => loadActiveAnalysisId());
   const [view, setView] = useState('landing'); // 'landing' | 'dashboard' | 'new' | 'analysis' | 'brief' | 'deliverables' | 'questions' | 'about'
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -61,9 +73,10 @@ export default function App() {
     let cancelled = false;
     fetch('/api/health')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.engine) {
-          setEngineStatus(data.engine);
+      .then((payload) => {
+        const engine = payload?.data?.engine || payload?.engine;
+        if (!cancelled && engine) {
+          setEngineStatus(engine);
         }
       })
       .catch(() => {
@@ -89,7 +102,14 @@ export default function App() {
   const updateActiveAnalysis = useCallback(
     (updater) => {
       setAnalyses((prev) =>
-        prev.map((a) => (a.id === activeId ? updater(a) : a))
+        prev.map((a) => {
+          if (a.id !== activeId) return a;
+          const next = updater(a);
+          return {
+            ...next,
+            readiness: computeReadinessScore(next),
+          };
+        })
       );
     },
     [activeId]
@@ -104,21 +124,32 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: rawText }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not analyse the request. Please try again.');
+      const payload = await res.json();
+      if (!res.ok || payload?.ok === false) {
+        const msg =
+          payload?.error?.message ||
+          (typeof payload?.error === 'string' ? payload.error : null) ||
+          'Could not analyse the request. Please try again.';
+        throw new Error(msg);
       }
 
-      const newRecord = {
+      const data = payload?.data || payload;
+      const newRecord = normalizeStoredAnalysis({
         ...data,
         id: `br-${Date.now()}`,
         edited_brief: null,
-      };
+      });
       setAnalyses((prev) => [newRecord, ...prev]);
       setActiveId(newRecord.id);
       setQuestionVariant(1);
       setView('analysis');
-      showToast(`Analysis complete — ${newRecord.confirmed?.length || 0} confirmed, ${newRecord.missing?.length || 0} missing.`);
+      const reviewNote =
+        newRecord.needs_review?.length > 0
+          ? `, ${newRecord.needs_review.length} needs review`
+          : '';
+      showToast(
+        `Analysis complete — ${newRecord.confirmed?.length || 0} confirmed, ${newRecord.missing?.length || 0} missing${reviewNote}.`
+      );
     } catch (err) {
       setAnalyseError(
         err.message || 'Unable to reach the BriefReady backend server. Make sure it is running.'
@@ -208,11 +239,19 @@ export default function App() {
           unclear: activeAnalysis.unclear,
           missing: activeAnalysis.missing,
           conflicts: activeAnalysis.conflicts,
+          needs_review: activeAnalysis.needs_review || [],
           variant: questionVariant,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Could not regenerate questions.');
+      const payload = await res.json();
+      if (!res.ok || payload?.ok === false) {
+        const msg =
+          payload?.error?.message ||
+          (typeof payload?.error === 'string' ? payload.error : null) ||
+          'Could not regenerate questions.';
+        throw new Error(msg);
+      }
+      const data = payload?.data || payload;
       updateActiveAnalysis((a) => ({
         ...a,
         questions: data.questions || a.questions,

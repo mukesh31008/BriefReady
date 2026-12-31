@@ -10,8 +10,11 @@ import {
   Eye,
   ArrowRight,
   Info,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import { PriorityBadge, StatusBadge } from './Badge.jsx';
+import { ReadinessCard } from './ReadinessCard.jsx';
 
 /**
  * Safely splits `originalText` into non-overlapping highlighted spans so every
@@ -93,6 +96,7 @@ export function AnalysisView({
   const missing = analysis.missing || [];
   const vaguePhrases = analysis.vague_phrases || [];
   const conflicts = analysis.conflicts || [];
+  const needsReview = analysis.needs_review || [];
 
   const highlightRanges = useMemo(() => {
     const list = [];
@@ -124,11 +128,14 @@ export function AnalysisView({
   };
 
   const tabs = [
-    { id: 'all', label: 'All', count: confirmed.length + unclear.length + missing.length },
+    { id: 'all', label: 'All', count: confirmed.length + unclear.length + missing.length + needsReview.length },
     { id: 'confirmed', label: 'Confirmed', count: confirmed.length, dot: 'bg-emerald-500' },
     { id: 'unclear', label: 'Unclear', count: unclear.length, dot: 'bg-amber-500' },
     { id: 'missing', label: 'Missing', count: missing.length, dot: 'bg-orange-500' },
     { id: 'vague', label: 'Ambiguity', count: vaguePhrases.length, dot: 'bg-orange-400' },
+    ...(needsReview.length > 0
+      ? [{ id: 'review', label: 'Needs Review', count: needsReview.length, dot: 'bg-rose-500' }]
+      : []),
   ];
 
   const categoryColor = (cat) => {
@@ -179,14 +186,23 @@ export function AnalysisView({
         </div>
       </div>
 
-      {/* Engine Transparency Notice */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
-        <Info className="h-4 w-4 text-slate-500 shrink-0 mt-0.5" />
-        <span>
-          <strong className="text-slate-800">{analysis.engine_label}:</strong>{' '}
-          {analysis.engine_detail || analysis.disclaimer}
+      {/* Engine Transparency Notice + EvidenceGuard Pill */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+        <div className="flex items-start gap-2 min-w-0 flex-1">
+          <Info className="h-4 w-4 text-slate-500 shrink-0 mt-0.5" />
+          <span>
+            <strong className="text-slate-800">{analysis.engine_label}:</strong>{' '}
+            {analysis.engine_detail || analysis.disclaimer}
+          </span>
+        </div>
+        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 shrink-0">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          EvidenceGuard{needsReview.length > 0 ? ` · ${needsReview.length} flagged` : ' Verified'}
         </span>
       </div>
+
+      {/* Transparent Brief Readiness Score */}
+      <ReadinessCard analysis={analysis} />
 
       {/* Conflict Alert Banner */}
       {conflicts.length > 0 && (
@@ -201,18 +217,27 @@ export function AnalysisView({
                 <p className="font-semibold text-red-900">{cf.title}</p>
                 <p className="text-xs text-red-800/90 mt-0.5 leading-relaxed">{cf.description}</p>
                 {cf.quotes?.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {cf.quotes.map((q, qi) => (
-                      <button
-                        key={qi}
-                        onClick={() => handleSelectQuote(q)}
-                        className="inline-flex items-center gap-1 rounded bg-red-100 px-2 py-0.5 font-mono text-[11px] text-red-900 hover:bg-red-200 transition"
-                      >
-                        <Quote className="h-2.5 w-2.5" />
-                        &ldquo;{q}&rdquo;
-                      </button>
+                      <React.Fragment key={qi}>
+                        <button
+                          onClick={() => handleSelectQuote(q)}
+                          className="inline-flex items-center gap-1 rounded bg-red-100 px-2 py-0.5 font-mono text-[11px] text-red-900 hover:bg-red-200 transition"
+                        >
+                          <Quote className="h-2.5 w-2.5" />
+                          &ldquo;{q}&rdquo;
+                        </button>
+                        {qi === 0 && cf.quotes.length > 1 && (
+                          <span className="text-[10px] font-bold uppercase text-red-500">vs.</span>
+                        )}
+                      </React.Fragment>
                     ))}
                   </div>
+                )}
+                {cf.question && (
+                  <p className="mt-2 text-[11px] text-red-900/90 bg-red-50 border border-red-200/60 rounded-md px-2.5 py-1.5">
+                    <strong>Suggested question:</strong> {cf.question}
+                  </p>
                 )}
               </div>
             ))}
@@ -531,6 +556,44 @@ export function AnalysisView({
                     </div>
                   ))
                 )}
+              </div>
+            </section>
+          )}
+
+          {/* EVIDENCEGUARD: NEEDS REVIEW (unsupported quotes / deliverables rejected) */}
+          {needsReview.length > 0 && (rightTab === 'all' || rightTab === 'review') && (
+            <section className="rounded-2xl border border-rose-200 bg-white shadow-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-rose-100 bg-rose-50/70 px-5 py-3">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-rose-600" />
+                  <h2 className="font-display text-sm font-bold text-rose-950 uppercase tracking-wide">
+                    Needs Review — EvidenceGuard ({needsReview.length})
+                  </h2>
+                </div>
+                <span className="text-[11px] font-medium text-rose-700">
+                  Excluded from confirmed brief &amp; checklist
+                </span>
+              </div>
+              <div className="p-4 space-y-2.5">
+                {needsReview.map((nr, idx) => (
+                  <div
+                    key={nr.id || idx}
+                    className="rounded-xl border border-rose-200/80 bg-rose-50/25 p-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-slate-900">{nr.statement}</p>
+                      <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-800">
+                        {nr.source_type}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">{nr.reason}</p>
+                    {nr.attempted_quote && (
+                      <p className="mt-1.5 font-mono text-[11px] text-rose-800 bg-rose-100/70 border border-rose-200 rounded px-2 py-1">
+                        Unverified quote: &ldquo;{nr.attempted_quote}&rdquo;
+                      </p>
+                    )}
+                  </div>
+                ))}
               </div>
             </section>
           )}

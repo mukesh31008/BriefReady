@@ -8,6 +8,7 @@ import {
   MessageSquareQuote,
 } from 'lucide-react';
 import { PriorityBadge } from './Badge.jsx';
+import { ReadinessCard } from './ReadinessCard.jsx';
 
 export function QuestionsView({
   analysis,
@@ -79,6 +80,9 @@ export function QuestionsView({
           </button>
         </div>
       </div>
+
+      {/* Live Readiness Indicator — updates immediately as questions are resolved */}
+      <ReadinessCard analysis={analysis} compact />
 
       {questions.length === 0 ? (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-8 text-center">

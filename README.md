@@ -79,8 +79,12 @@ BriefReady/
 ├── .gitignore                  # Excludes node_modules, dist, .env, logs
 ├── scripts/
 │   └── dev.js                  # Starts backend + Vite dev server together
+├── api/
+│   └── index.js                # Vercel serverless Express entry point
+├── vercel.json                 # Vercel build & SPA/API rewrite config
 ├── server/
-│   ├── index.js                # Express API & static production file server
+│   ├── app.js                  # Shared Express app factory (/api routes)
+│   ├── index.js                # Local Express server & static dist host
 │   ├── aiProvider.js           # Optional Gemini/OpenAI integration + quote verifier
 │   └── analyser.js             # Transparent rule-based fallback analyser
 └── src/
@@ -167,6 +171,19 @@ PORT=3001
 ```
 
 > **Security:** `.env` is ignored by `.gitignore`. API keys are read strictly inside the Node.js Express server (`server/aiProvider.js`) and are **never** exposed in frontend code.
+
+---
+
+## Deploying on Vercel
+
+BriefReady ships with `vercel.json` and `api/index.js` (wrapping the same Express app used locally):
+
+1. Go to [vercel.com/new](https://vercel.com/new) and import `mukesh31008/BriefReady`.
+2. Vercel auto-detects Vite (`npm run build` → `dist/`) and `/api/index.js`.
+3. *(Optional)* Under **Settings → Environment Variables**, add:
+   - `GEMINI_API_KEY` = your Google AI Studio key
+   - `GEMINI_MODEL` = `gemini-2.5-flash`
+4. Click **Deploy**. Every push to `main` redeploys automatically.
 
 ---
 
